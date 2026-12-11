@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'calculator_engine.dart';
 import 'history_store.dart';
 
@@ -68,6 +69,160 @@ class _CalculatorPageState extends State<CalculatorPage>
     }
   }
 
+  Future<void> _showMathTools() async {
+    final expressionController = TextEditingController();
+    final variableController = TextEditingController(text: 'x');
+    final lowerController = TextEditingController(text: '0');
+    final upperController = TextEditingController(text: '1');
+    var operation = 'solve';
+    String? output;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Công cụ giải toán'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: operation,
+                  decoration: const InputDecoration(labelText: 'Chức năng'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'solve',
+                      child: Text('Giải phương trình'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'differentiate',
+                      child: Text('Đạo hàm ký hiệu'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'integrate',
+                      child: Text('Tích phân xác định'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setDialogState(() {
+                      operation = value;
+                      output = null;
+                    });
+                  },
+                ),
+                TextField(
+                  controller: expressionController,
+                  decoration: InputDecoration(
+                    labelText: operation == 'solve'
+                        ? 'Phương trình (ví dụ: x^2 = 4)'
+                        : 'Biểu thức',
+                  ),
+                ),
+                TextField(
+                  controller: variableController,
+                  decoration: const InputDecoration(labelText: 'Biến số'),
+                ),
+                if (operation == 'integrate') ...[
+                  TextField(
+                    controller: lowerController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: const InputDecoration(labelText: 'Cận dưới'),
+                  ),
+                  TextField(
+                    controller: upperController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: const InputDecoration(labelText: 'Cận trên'),
+                  ),
+                ],
+                if (output != null) ...[
+                  const SizedBox(height: 16),
+                  SelectableText(output!),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Đóng'),
+            ),
+            FilledButton(
+              onPressed: () {
+                try {
+                  final expression = expressionController.text.trim();
+                  final variable = variableController.text.trim();
+                  if (expression.isEmpty || variable.isEmpty) {
+                    throw const FormatException(
+                      'Vui lòng nhập biểu thức và biến số',
+                    );
+                  }
+
+                  final result = switch (operation) {
+                    'solve' => _formatEquationSolutions(expression, variable),
+                    'differentiate' =>
+                      "f'($variable) = ${_engine.differentiate(expression, variable: variable)}",
+                    'integrate' => _calculateIntegral(
+                      expression,
+                      variable,
+                      lowerController.text,
+                      upperController.text,
+                    ),
+                    _ => throw StateError('Unknown math tool'),
+                  };
+                  setDialogState(() => output = result);
+                } catch (error) {
+                  setDialogState(() => output = 'Lỗi: $error');
+                }
+              },
+              child: const Text('Tính'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expressionController.dispose();
+    variableController.dispose();
+    lowerController.dispose();
+    upperController.dispose();
+  }
+
+  String _calculateIntegral(
+    String expression,
+    String variable,
+    String lowerText,
+    String upperText,
+  ) {
+    final lower = double.tryParse(lowerText);
+    final upper = double.tryParse(upperText);
+    if (lower == null || upper == null) {
+      throw const FormatException('Cận tích phân phải là số');
+    }
+
+    final result = _engine.integrate(
+      expression,
+      lowerBound: lower,
+      upperBound: upper,
+      variable: variable,
+    );
+    return 'Giá trị gần đúng = ${_engine.formatResult(result)}';
+  }
+
+  String _formatEquationSolutions(String equation, String variable) {
+    final roots = _engine.solveEquation(equation, variable: variable);
+    final solutions = roots
+        .map((root) => '$variable = ${_engine.formatResult(root)}')
+        .join('\n');
+    return 'Nghiệm gần đúng:\n$solutions';
+  }
+
   Future<void> _clearHistory() async {
     await _historyStore.clear();
     setState(() => _history.clear());
@@ -111,6 +266,17 @@ class _CalculatorPageState extends State<CalculatorPage>
       appBar: AppBar(
         title: const Text('Scientific Calculator'),
         actions: [
+          TextButton(
+            onPressed: () {
+              setState(_engine.toggleAngleMode);
+            },
+            child: Text(_engine.isDegree ? 'DEG' : 'RAD'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.functions),
+            tooltip: 'Công cụ giải toán',
+            onPressed: _showMathTools,
+          ),
           IconButton(
             icon: Icon(_showHistory ? Icons.calculate : Icons.history),
             onPressed: () {
@@ -210,6 +376,7 @@ class _CalculatorPageState extends State<CalculatorPage>
       '4', '5', '6', '−',
       '1', '2', '3', '+',
       '0', '.', 'e', '=',
+      'x', '!', 'abs(',
     ];
 
     return GridView.builder(
@@ -231,11 +398,7 @@ class _CalculatorPageState extends State<CalculatorPage>
         }
 
         if (label == '=') {
-          return _button(
-            label,
-            onPressed: _calculate,
-            color: Colors.indigo,
-          );
+          return _button(label, onPressed: _calculate, color: Colors.indigo);
         }
 
         return _button(label);
